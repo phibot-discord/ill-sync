@@ -3,6 +3,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
+		"build": "pnpm test",
 		"deploy": "wrangler deploy",
 		"dev": "wrangler dev --test-scheduled",
 		"test": "node --experimental-strip-types --test src/*.test.ts",
