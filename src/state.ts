@@ -59,6 +59,14 @@ export type InfoState = QueueState & {
 	levelsError?: string;
 	tagTreeSha?: string;
 	tagTreeError?: string;
+	chartTagsSha?: string;
+	chartTagsOkAt?: string;
+	chartTagsCheckedAt?: string;
+	chartTagsLevelsSha?: string;
+	chartTagsSongs?: number;
+	chartTagsVotes?: number;
+	chartTagsUnmatched?: string[];
+	chartTagsError?: string;
 	aliasesSha?: string;
 	aliasesEtag?: string;
 	aliasesSongs?: number;
@@ -183,6 +191,18 @@ export function parseInfoState(
 		levelsError: str(raw.levelsError),
 		tagTreeSha: str(raw.tagTreeSha),
 		tagTreeError: str(raw.tagTreeError),
+		chartTagsSha: str(raw.chartTagsSha),
+		chartTagsOkAt: str(raw.chartTagsOkAt),
+		chartTagsCheckedAt: str(raw.chartTagsCheckedAt),
+		chartTagsLevelsSha: str(raw.chartTagsLevelsSha),
+		chartTagsSongs: num(raw.chartTagsSongs),
+		chartTagsVotes: num(raw.chartTagsVotes),
+		chartTagsUnmatched: Array.isArray(raw.chartTagsUnmatched)
+			? raw.chartTagsUnmatched.filter(
+					(id): id is string => typeof id === "string",
+				)
+			: undefined,
+		chartTagsError: str(raw.chartTagsError),
 		aliasesSha: str(raw.aliasesSha),
 		aliasesEtag: str(raw.aliasesEtag),
 		aliasesSongs: num(raw.aliasesSongs),
@@ -229,6 +249,14 @@ export function infoStateBody(s: InfoState): Raw {
 		levelsError: s.levelsError,
 		tagTreeSha: s.tagTreeSha,
 		tagTreeError: s.tagTreeError,
+		chartTagsSha: s.chartTagsSha,
+		chartTagsOkAt: s.chartTagsOkAt,
+		chartTagsCheckedAt: s.chartTagsCheckedAt,
+		chartTagsLevelsSha: s.chartTagsLevelsSha,
+		chartTagsSongs: s.chartTagsSongs,
+		chartTagsVotes: s.chartTagsVotes,
+		chartTagsUnmatched: s.chartTagsUnmatched,
+		chartTagsError: s.chartTagsError,
 		aliasesSha: s.aliasesSha,
 		aliasesEtag: s.aliasesEtag,
 		aliasesSongs: s.aliasesSongs,
@@ -324,6 +352,14 @@ export function publicInfoState(s: InfoState) {
 		levelsError: s.levelsError,
 		tagTreeSha: s.tagTreeSha,
 		tagTreeError: s.tagTreeError,
+		chartTagsSha: s.chartTagsSha,
+		chartTagsOkAt: s.chartTagsOkAt,
+		chartTagsCheckedAt: s.chartTagsCheckedAt,
+		chartTagsLevelsSha: s.chartTagsLevelsSha,
+		chartTagsSongs: s.chartTagsSongs,
+		chartTagsVotes: s.chartTagsVotes,
+		chartTagsUnmatched: s.chartTagsUnmatched,
+		chartTagsError: s.chartTagsError,
 		aliasesSha: s.aliasesSha,
 		aliasesEtag: s.aliasesEtag,
 		aliasesSongs: s.aliasesSongs,

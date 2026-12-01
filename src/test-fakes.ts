@@ -128,6 +128,7 @@ export function testEnv(bucket: FakeBucket, extra: Partial<Env> = {}): Env {
 		HTML_DIRS: "",
 		HTML_FILES: "otherimg/A.png,otherimg/B.png",
 		TAGTREE_URL: "https://phib19.test/chartsTag/get/tagTree",
+		KYOU_ORIGIN: "https://kyou.test",
 		ALIAS_EXPORT_URL:
 			"https://phib19.test/alias-proposals/export/nicklist.json",
 		...extra,

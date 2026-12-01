@@ -7,6 +7,7 @@ Cron (`*/15 * * * *`) writes:
 - `original_ill/**` — `illLow`, `illBlur`, `SP`, `chap`, `chartimg` from GitHub
 - `info/*` — nicklist, notes, tips, … from Catrong/phi-plugin
 - `info/info.csv` — generated from phib19 (not GitHub; upstream info.csv is stale)
+- `info/chartTags.json` — once a day (and on a new APK table): kyou.net.cn's chart-tag tree and per-chart votes, matched to catalog ids by title then bpm/chapter. The webui and bot work out the tag profile from it, so neither calls kyou. `KYOU_ORIGIN` overrides the host
 - `phi:infoFile` in KV — `{ sha, csv, songs, maxDifficulty, updatedAt }` for fast WebUI / bot reads
 - `_sync/ills.json` / `_sync/info.json` — commit, `levelsSha`, pending counts
 

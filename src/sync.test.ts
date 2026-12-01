@@ -35,6 +35,7 @@ class World {
 	};
 	version = 141;
 	tagTree = '{"data":[{"name":"t"}]}';
+	kyouCalls = 0;
 	aliases: Record<string, string[]> = { a: ["x"], b: ["y", "z"] };
 	aliasEtag = 'W/"1"';
 
@@ -43,6 +44,24 @@ class World {
 		init: RequestInit | undefined,
 	): Response | undefined => {
 		const u = new URL(url);
+		if (u.hostname === "kyou.test") {
+			this.kyouCalls += 1;
+			if (u.pathname === "/api/tags/tree")
+				return json([
+					{ id: 152, name: "读谱", children: [{ id: 156, name: "差速" }] },
+				]);
+			if (u.pathname === "/api/songs/songlist")
+				return json({
+					data: [{ id: "S_1", 标题: "B", bpm: 1, 难度: { in: 13 } }],
+				});
+			const body = JSON.parse(String(init?.body)) as { difficulty: string };
+			return json({
+				S_1: {
+					topTags:
+						body.difficulty === "IN" ? [{ tagId: 156, voteCount: 4 }] : [],
+				},
+			});
+		}
 		if (u.hostname === "phib19.test") {
 			if (u.pathname.endsWith("/tagTree"))
 				return json(JSON.parse(this.tagTree));
@@ -190,6 +209,16 @@ test("info: a first run mirrors the files and writes a state consumers read as r
 		assert.equal(stored.levelsMax, 15.8);
 		assert.match(String(stored.levelsSha), /^[0-9a-f]{64}$/);
 		assert.match(String(stored.tagTreeSha), /^[0-9a-f]{64}$/);
+		assert.equal(stored.chartTagsSha, bucket.json("info/chartTags.json").sha);
+		assert.equal(stored.chartTagsSongs, 1);
+		assert.equal(stored.chartTagsError, undefined);
+		assert.deepEqual(bucket.json("info/chartTags.json").charts, {
+			b: { kyou: "S_1", votes: { IN: { "156": 4 } } },
+		});
+		const kyouCalls = world.kyouCalls;
+		assert.equal(kyouCalls, 6);
+		await syncInfo(env, { now: T0 + 15 * 60_000 });
+		assert.equal(world.kyouCalls, kyouCalls, "kyou is asked once a day");
 		assert.equal(stored.aliasesSha, bucket.json("info/aliases.json").sha);
 		assert.equal(stored.aliasesCount, 3);
 		assert.equal(stored.lastError, undefined);

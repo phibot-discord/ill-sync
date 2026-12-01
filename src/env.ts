@@ -45,6 +45,7 @@ export type Env = {
 	HTML_DIRS?: string;
 	HTML_FILES?: string;
 	TAGTREE_URL?: string;
+	KYOU_ORIGIN?: string;
 	ALIAS_EXPORT_URL?: string;
 	CHART_TAG_API?: string;
 	GITHUB_TOKEN?: string;

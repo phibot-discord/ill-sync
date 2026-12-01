@@ -1,4 +1,5 @@
 import { DEFAULT_ALIAS_EXPORT_URL, syncAliases } from "./alias-sync.ts";
+import { DEFAULT_KYOU_ORIGIN, syncChartTags } from "./chart-tags.ts";
 import {
 	type Env,
 	errText,
@@ -214,6 +215,10 @@ async function infoConfigKey(env: Env): Promise<string> {
 
 function tagTreeUrl(env: Env): string {
 	return env.TAGTREE_URL?.trim() || DEFAULT_TAGTREE_URL;
+}
+
+function kyouOrigin(env: Env): string {
+	return env.KYOU_ORIGIN?.trim() || DEFAULT_KYOU_ORIGIN;
 }
 
 function aliasExportUrl(env: Env): string {
@@ -714,6 +719,14 @@ export async function syncInfo(
 	} catch (err) {
 		state.tagTreeError = errText(err);
 	}
+	const tags = await syncChartTags(state, {
+		bucket: env.ILLS,
+		infoPrefix: infoPrefixOf(env),
+		origin: kyouOrigin(env),
+		now: () => new Date(now),
+		force: opts.force,
+	});
+	if (tags === "updated") state.lastRun.copied += 1;
 	await saveIfChanged(
 		env.ILLS,
 		INFO_STATE_KEY,
