@@ -1,6 +1,8 @@
 import { isAliasProxyPath } from "./alias-proxy.ts";
+import { syncAssetIndex } from "./asset-index.ts";
 import { chartTagProxyUrl, DEFAULT_CHART_TAG_API } from "./chart-tag-proxy.ts";
 import { type Env, errText } from "./env.ts";
+import { isKvProxyPath, proxyKv } from "./kv-proxy.ts";
 import { proxyAlias, proxyChartTag, proxyTap } from "./proxy.ts";
 import { bearerAuthorized, proxyAuthorized } from "./proxy-auth.ts";
 import { publicIllState, publicInfoState } from "./state.ts";
@@ -14,6 +16,7 @@ function chartTagApi(env: Env): string {
 async function syncAll(env: Env, force: boolean) {
 	let info: ReturnType<typeof publicInfoState> | { lastError: string };
 	let ill: ReturnType<typeof publicIllState> | { lastError: string };
+	let assetIndex: { count: number; updated: boolean } | { lastError: string };
 	try {
 		info = publicInfoState(await syncInfo(env, { force }));
 	} catch (err) {
@@ -24,14 +27,20 @@ async function syncAll(env: Env, force: boolean) {
 	} catch (err) {
 		ill = { lastError: errText(err) };
 	}
-	return { info, ill };
+	try {
+		assetIndex = await syncAssetIndex(env);
+	} catch (err) {
+		assetIndex = { lastError: errText(err) };
+	}
+	return { info, ill, assetIndex };
 }
 
 export default {
 	async scheduled(_controller: { cron: string }, env: Env) {
-		const { info, ill } = await syncAll(env, false);
+		const { info, ill, assetIndex } = await syncAll(env, false);
 		console.log("info-sync", JSON.stringify(info));
 		console.log("ill-sync", JSON.stringify(ill));
+		console.log("asset-index", JSON.stringify(assetIndex));
 		if (env.UNPACK_URL?.trim()) {
 			try {
 				const unpacked = await forwardUnpack(env, '{"check":true}');
@@ -47,6 +56,7 @@ export default {
 		const api = chartTagApi(env);
 		const isProxy =
 			url.pathname === "/tap-proxy" ||
+			isKvProxyPath(req.method, url.pathname) ||
 			Boolean(chartTagProxyUrl(req.method, url.pathname, api)) ||
 			isAliasProxyPath(req.method, url.pathname);
 		if (isProxy) {
@@ -54,6 +64,7 @@ export default {
 				return new Response("unauthorized", { status: 401 });
 			}
 			const proxied =
+				(await proxyKv(req, env)) ??
 				(await proxyTap(req)) ??
 				(await proxyChartTag(req, api)) ??
 				(await proxyAlias(req, api));

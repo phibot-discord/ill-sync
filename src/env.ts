@@ -31,8 +31,28 @@ export type R2Bucket = {
 	}>;
 };
 
+export type KVNamespace = {
+	get(key: string, type?: "text"): Promise<string | null>;
+	put(
+		key: string,
+		value: string,
+		options?: { expirationTtl?: number; metadata?: unknown },
+	): Promise<void>;
+	delete(key: string): Promise<void>;
+	list(options?: {
+		prefix?: string;
+		cursor?: string;
+		limit?: number;
+	}): Promise<{
+		keys: { name: string; metadata?: unknown }[];
+		list_complete: boolean;
+		cursor?: string;
+	}>;
+};
+
 export type Env = {
 	ILLS: R2Bucket;
+	KV?: KVNamespace;
 	ILL_REPO: string;
 	ILL_REF: string;
 	ILL_PREFIX: string;
@@ -44,6 +64,7 @@ export type Env = {
 	HTML_PREFIX?: string;
 	HTML_DIRS?: string;
 	HTML_FILES?: string;
+	ASSET_PUBLIC_BASE?: string;
 	TAGTREE_URL?: string;
 	KYOU_ORIGIN?: string;
 	ALIAS_EXPORT_URL?: string;
