@@ -1,9 +1,12 @@
 import { aliasProxyTarget, isAliasProxyPath } from "./alias-proxy.ts";
 import { chartTagProxyUrl } from "./chart-tag-proxy.ts";
 import { errText } from "./env.ts";
+import { phiraProxyHeaders, phiraProxyTarget } from "./phira-proxy.ts";
 import { tapProxyHeaders, tapProxyTarget } from "./tap-proxy.ts";
 
 export const TAP_TIMEOUT_MS = 45_000;
+export const PHIRA_TIMEOUT_MS = 55_000;
+const PHIRA_MAX_REDIRECTS = 3;
 /** phib19 answers within ~1–8 s but can stream a body for 10–30 s more; only the headers are timed */
 export const PHIB19_TIMEOUT_MS = 25_000;
 const UA = "phi-ill-sync";
@@ -72,6 +75,48 @@ export function relay(res: Response, fallbackType: string): Response {
 
 function failed(err: unknown): Response {
 	return Response.json({ error: errText(err) }, { status: 504 });
+}
+
+export async function proxyPhira(
+	req: Request,
+	fetchImpl: Fetch = fetch,
+): Promise<Response | undefined> {
+	if (new URL(req.url).pathname !== "/phira-proxy") return;
+	if (req.method !== "GET" && req.method !== "HEAD") {
+		return new Response("method not allowed", { status: 405 });
+	}
+	let current = phiraProxyTarget(req.headers.get("x-phira-target"));
+	if (!current) return new Response("not found", { status: 404 });
+	const headers = phiraProxyHeaders(req.headers);
+	try {
+		for (let hop = 0; hop <= PHIRA_MAX_REDIRECTS; hop++) {
+			const res = await fetchUpstream(
+				current,
+				{ method: req.method, headers },
+				PHIRA_TIMEOUT_MS,
+				fetchImpl,
+			);
+			if (res.status >= 300 && res.status < 400) {
+				const loc = res.headers.get("location");
+				await res.body?.cancel().catch(() => undefined);
+				if (!loc) return new Response("bad gateway", { status: 502 });
+				let resolved: string;
+				try {
+					resolved = new URL(loc, current).href;
+				} catch {
+					return new Response("bad gateway", { status: 502 });
+				}
+				const next = phiraProxyTarget(resolved);
+				if (!next) return new Response("bad gateway", { status: 502 });
+				current = next;
+				continue;
+			}
+			return relay(res, "application/octet-stream");
+		}
+		return new Response("bad gateway", { status: 502 });
+	} catch (err) {
+		return failed(err);
+	}
 }
 
 export async function proxyTap(

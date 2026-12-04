@@ -3,7 +3,7 @@ import { syncAssetIndex } from "./asset-index.ts";
 import { chartTagProxyUrl, DEFAULT_CHART_TAG_API } from "./chart-tag-proxy.ts";
 import { type Env, errText } from "./env.ts";
 import { isKvProxyPath, proxyKv } from "./kv-proxy.ts";
-import { proxyAlias, proxyChartTag, proxyTap } from "./proxy.ts";
+import { proxyAlias, proxyChartTag, proxyPhira, proxyTap } from "./proxy.ts";
 import { bearerAuthorized, proxyAuthorized } from "./proxy-auth.ts";
 import { publicIllState, publicInfoState } from "./state.ts";
 import { loadIllState, loadInfoState, syncIlls, syncInfo } from "./sync.ts";
@@ -56,6 +56,7 @@ export default {
 		const api = chartTagApi(env);
 		const isProxy =
 			url.pathname === "/tap-proxy" ||
+			url.pathname === "/phira-proxy" ||
 			isKvProxyPath(req.method, url.pathname) ||
 			Boolean(chartTagProxyUrl(req.method, url.pathname, api)) ||
 			isAliasProxyPath(req.method, url.pathname);
@@ -66,6 +67,7 @@ export default {
 			const proxied =
 				(await proxyKv(req, env)) ??
 				(await proxyTap(req)) ??
+				(await proxyPhira(req)) ??
 				(await proxyChartTag(req, api)) ??
 				(await proxyAlias(req, api));
 			if (proxied) return proxied;

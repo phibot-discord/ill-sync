@@ -118,3 +118,88 @@ test("PROXY_SECRET is refused on admin routes and GET /sync is rejected", async 
 		404,
 	);
 });
+
+test("/phira-proxy sits behind the proxy key, follows allowlisted redirects, and blocks unsafe hosts", async () => {
+	const stub = stubFetch((url) => {
+		if (url === "https://phira.5wyxi.com/user/44") {
+			return json({ id: 44, name: "Karlott" });
+		}
+		if (url === "https://phira.5wyxi.com/files/abc.thumbnail") {
+			return new Response(null, {
+				status: 303,
+				headers: {
+					location: "https://phira-cdn.5wyxi.com/abc.thumbnail?sign=ok",
+				},
+			});
+		}
+		if (url === "https://phira-cdn.5wyxi.com/abc.thumbnail?sign=ok") {
+			return new Response(new Uint8Array([1, 2, 3]), {
+				status: 200,
+				headers: { "content-type": "application/octet-stream" },
+			});
+		}
+		if (url === "https://phira.5wyxi.com/files/evil") {
+			return new Response(null, {
+				status: 302,
+				headers: { location: "https://169.254.169.254/latest" },
+			});
+		}
+		return undefined;
+	});
+	try {
+		assert.equal((await call("/phira-proxy")).status, 401);
+		assert.equal(
+			(
+				await call("/phira-proxy", {
+					method: "POST",
+					headers: {
+						"x-phi-proxy-key": "proxy",
+						"x-phira-target": "https://phira.5wyxi.com/user/44",
+					},
+				})
+			).status,
+			405,
+		);
+		assert.equal(
+			(
+				await call("/phira-proxy", {
+					headers: {
+						"x-phi-proxy-key": "proxy",
+						"x-phira-target": "https://evil.example/user/44",
+					},
+				})
+			).status,
+			404,
+		);
+		const userRes = await call("/phira-proxy", {
+			headers: {
+				"x-phi-proxy-key": "proxy",
+				"x-phira-target": "https://phira.5wyxi.com/user/44",
+			},
+		});
+		assert.equal(userRes.status, 200);
+		assert.deepEqual(await userRes.json(), { id: 44, name: "Karlott" });
+
+		const imgRes = await call("/phira-proxy", {
+			headers: {
+				"x-phi-proxy-key": "proxy",
+				"x-phira-target": "https://phira.5wyxi.com/files/abc.thumbnail",
+			},
+		});
+		assert.equal(imgRes.status, 200);
+		assert.deepEqual(
+			new Uint8Array(await imgRes.arrayBuffer()),
+			new Uint8Array([1, 2, 3]),
+		);
+
+		const blocked = await call("/phira-proxy", {
+			headers: {
+				"x-phi-proxy-key": "proxy",
+				"x-phira-target": "https://phira.5wyxi.com/files/evil",
+			},
+		});
+		assert.equal(blocked.status, 502);
+	} finally {
+		stub.restore();
+	}
+});
