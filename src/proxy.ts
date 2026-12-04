@@ -5,8 +5,11 @@ import { phiraProxyHeaders, phiraProxyTarget } from "./phira-proxy.ts";
 import { tapProxyHeaders, tapProxyTarget } from "./tap-proxy.ts";
 
 export const TAP_TIMEOUT_MS = 45_000;
-export const PHIRA_TIMEOUT_MS = 55_000;
+export const PHIRA_HEDGE_DELAY_MS = 4_000;
+export const PHIRA_ATTEMPT_TIMEOUT_MS = 12_000;
+export const PHIRA_MAX_ATTEMPTS = 3;
 const PHIRA_MAX_REDIRECTS = 3;
+const RETRYABLE_UPSTREAM_STATUS = new Set([502, 503, 504]);
 /** phib19 answers within ~1–8 s but can stream a body for 10–30 s more; only the headers are timed */
 export const PHIB19_TIMEOUT_MS = 25_000;
 const UA = "phi-ill-sync";
@@ -77,9 +80,144 @@ function failed(err: unknown): Response {
 	return Response.json({ error: errText(err) }, { status: 504 });
 }
 
+export type HedgeOpts = {
+	hedgeDelayMs?: number;
+	attemptTimeoutMs?: number;
+	maxAttempts?: number;
+};
+
+/**
+ * Races up to `maxAttempts` GET/HEAD upstream fetches with staggered starts (`hedgeDelayMs`),
+ * so a stalled TCP flow into CN is bypassed on a fresh connection instead of hanging for a minute.
+ */
+export async function fetchPhiraHedged(
+	url: string,
+	init: RequestInit,
+	fetchImpl: Fetch = fetch,
+	opts: HedgeOpts = {},
+): Promise<Response> {
+	const hedgeDelayMs = opts.hedgeDelayMs ?? PHIRA_HEDGE_DELAY_MS;
+	const attemptTimeoutMs = opts.attemptTimeoutMs ?? PHIRA_ATTEMPT_TIMEOUT_MS;
+	const maxAttempts = Math.max(1, opts.maxAttempts ?? PHIRA_MAX_ATTEMPTS);
+
+	return new Promise<Response>((resolve, reject) => {
+		let settled = false;
+		let started = 0;
+		let finished = 0;
+		let lastErr: unknown = new Error(
+			`upstream sent no response headers within ${attemptTimeoutMs} ms`,
+		);
+		let lastRetryableStatus: number | undefined;
+		let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
+		const controllers = new Set<AbortController>();
+		const attemptTimers = new Set<ReturnType<typeof setTimeout>>();
+
+		const cleanup = (winnerCtrl?: AbortController) => {
+			if (hedgeTimer !== undefined) {
+				clearTimeout(hedgeTimer);
+				hedgeTimer = undefined;
+			}
+			for (const t of attemptTimers) clearTimeout(t);
+			attemptTimers.clear();
+			for (const c of controllers) {
+				if (c !== winnerCtrl) c.abort();
+			}
+			controllers.clear();
+		};
+
+		const maybeFailAll = () => {
+			if (settled) return;
+			if (finished >= maxAttempts) {
+				settled = true;
+				cleanup();
+				if (lastRetryableStatus !== undefined) {
+					resolve(
+						Response.json(
+							{ error: `upstream returned ${lastRetryableStatus}` },
+							{ status: lastRetryableStatus },
+						),
+					);
+				} else {
+					reject(lastErr);
+				}
+			}
+		};
+
+		const scheduleNext = () => {
+			if (settled || started >= maxAttempts) return;
+			if (hedgeTimer !== undefined) clearTimeout(hedgeTimer);
+			hedgeTimer = setTimeout(() => {
+				hedgeTimer = undefined;
+				launchAttempt();
+			}, hedgeDelayMs);
+		};
+
+		const launchAttempt = () => {
+			if (settled || started >= maxAttempts) return;
+			started += 1;
+			if (started < maxAttempts) scheduleNext();
+
+			const ctrl = new AbortController();
+			controllers.add(ctrl);
+			const timer = setTimeout(() => {
+				attemptTimers.delete(timer);
+				ctrl.abort();
+			}, attemptTimeoutMs);
+			attemptTimers.add(timer);
+
+			const clearAttemptTimer = () => {
+				clearTimeout(timer);
+				attemptTimers.delete(timer);
+			};
+
+			fetchImpl(url, {
+				redirect: "manual",
+				...init,
+				signal: ctrl.signal,
+			}).then(
+				(res) => {
+					clearAttemptTimer();
+					if (settled) {
+						void res.body?.cancel().catch(() => undefined);
+						return;
+					}
+					if (RETRYABLE_UPSTREAM_STATUS.has(res.status)) {
+						lastRetryableStatus = res.status;
+						void res.body?.cancel().catch(() => undefined);
+						controllers.delete(ctrl);
+						finished += 1;
+						if (started < maxAttempts) launchAttempt();
+						else maybeFailAll();
+						return;
+					}
+					settled = true;
+					cleanup(ctrl);
+					resolve(res);
+				},
+				(err) => {
+					clearAttemptTimer();
+					controllers.delete(ctrl);
+					if (settled) return;
+					lastErr = ctrl.signal.aborted
+						? new Error(
+								`upstream sent no response headers within ${attemptTimeoutMs} ms`,
+							)
+						: err;
+					finished += 1;
+					if (started < maxAttempts) launchAttempt();
+					else maybeFailAll();
+				},
+			);
+		};
+
+		launchAttempt();
+	});
+}
+
 export async function proxyPhira(
 	req: Request,
 	fetchImpl: Fetch = fetch,
+	opts: HedgeOpts = {},
 ): Promise<Response | undefined> {
 	if (new URL(req.url).pathname !== "/phira-proxy") return;
 	if (req.method !== "GET" && req.method !== "HEAD") {
@@ -90,11 +228,11 @@ export async function proxyPhira(
 	const headers = phiraProxyHeaders(req.headers);
 	try {
 		for (let hop = 0; hop <= PHIRA_MAX_REDIRECTS; hop++) {
-			const res = await fetchUpstream(
+			const res = await fetchPhiraHedged(
 				current,
 				{ method: req.method, headers },
-				PHIRA_TIMEOUT_MS,
 				fetchImpl,
+				opts,
 			);
 			if (res.status >= 300 && res.status < 400) {
 				const loc = res.headers.get("location");
