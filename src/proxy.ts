@@ -26,7 +26,11 @@ export async function fetchUpstream(
 		const ctrl = new AbortController();
 		const timer = setTimeout(() => ctrl.abort(), timeoutMs);
 		try {
-			return await fetchImpl(url, { ...init, signal: ctrl.signal });
+			return await fetchImpl(url, {
+				redirect: "manual",
+				...init,
+				signal: ctrl.signal,
+			});
 		} catch (err) {
 			if (ctrl.signal.aborted)
 				throw new Error(

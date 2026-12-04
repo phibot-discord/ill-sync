@@ -57,96 +57,105 @@ export async function proxyKv(
 	if (!isKvProxyPath(req.method, url.pathname)) return undefined;
 	if (!env.KV) return kvError(503, "kv unavailable");
 
-	if (req.method === "GET" && url.pathname === "/kv/get") {
-		const key = validKey(url.searchParams.get("k"));
-		if (!key) return kvError(400, "invalid key");
-		const val = await env.KV.get(key, "text");
-		if (val === null) {
-			return new Response(null, { status: 404, headers: kvHeaders() });
-		}
-		return new Response(val, {
-			status: 200,
-			headers: kvHeaders({ "Content-Type": "text/plain; charset=utf-8" }),
-		});
-	}
-
-	if (req.method === "POST" && url.pathname === "/kv/mget") {
-		let parsed: unknown;
-		try {
-			parsed = await req.json();
-		} catch {
-			return kvError(400, "invalid json");
-		}
-		const keys = (parsed as { keys?: unknown })?.keys;
-		if (
-			!Array.isArray(keys) ||
-			keys.length === 0 ||
-			keys.length > MAX_MGET_KEYS ||
-			!keys.every(
-				(k): k is string => typeof k === "string" && Boolean(validKey(k)),
-			)
-		) {
-			return kvError(400, "invalid keys");
-		}
-		const results = await Promise.all(
-			keys.map(async (k) => [k, await env.KV?.get(k, "text")] as const),
-		);
-		const values: Record<string, string | null> = {};
-		for (const [k, v] of results) values[k] = v ?? null;
-		return Response.json({ values }, { status: 200, headers: kvHeaders() });
-	}
-
-	if (req.method === "PUT" && url.pathname === "/kv/put") {
-		const key = validKey(url.searchParams.get("k"));
-		if (!key) return kvError(400, "invalid key");
-		const rawTtl = url.searchParams.get("ttl");
-		let expirationTtl: number | undefined;
-		if (rawTtl !== null && rawTtl !== "") {
-			const n = Number(rawTtl);
-			if (!Number.isInteger(n) || n < MIN_TTL_SEC) {
-				return kvError(400, "invalid ttl");
+	try {
+		if (req.method === "GET" && url.pathname === "/kv/get") {
+			const key = validKey(url.searchParams.get("k"));
+			if (!key) return kvError(400, "invalid key");
+			const val = await env.KV.get(key, "text");
+			if (val === null) {
+				return new Response(null, { status: 404, headers: kvHeaders() });
 			}
-			expirationTtl = n;
+			return new Response(val, {
+				status: 200,
+				headers: kvHeaders({ "Content-Type": "text/plain; charset=utf-8" }),
+			});
 		}
-		const rawMeta = req.headers.get(KV_META_HEADER);
-		let metadata: unknown;
-		if (rawMeta !== null && rawMeta !== "") {
-			metadata = decodeBase64UrlJson(rawMeta);
-			if (metadata === undefined) return kvError(400, "invalid metadata");
+
+		if (req.method === "POST" && url.pathname === "/kv/mget") {
+			let parsed: unknown;
+			try {
+				parsed = await req.json();
+			} catch {
+				return kvError(400, "invalid json");
+			}
+			const keys = (parsed as { keys?: unknown })?.keys;
+			if (
+				!Array.isArray(keys) ||
+				keys.length === 0 ||
+				keys.length > MAX_MGET_KEYS ||
+				!keys.every(
+					(k): k is string => typeof k === "string" && Boolean(validKey(k)),
+				)
+			) {
+				return kvError(400, "invalid keys");
+			}
+			const values: Record<string, string | null> = {};
+			const bulk = await env.KV.get(keys, "text");
+			if (bulk instanceof Map) {
+				for (const k of keys) values[k] = bulk.get(k) ?? null;
+			} else {
+				const results = await Promise.all(
+					keys.map(async (k) => [k, await env.KV?.get(k, "text")] as const),
+				);
+				for (const [k, v] of results) values[k] = v ?? null;
+			}
+			return Response.json({ values }, { status: 200, headers: kvHeaders() });
 		}
-		const value = await req.text();
-		const opts: { expirationTtl?: number; metadata?: unknown } = {};
-		if (expirationTtl !== undefined) opts.expirationTtl = expirationTtl;
-		if (metadata !== undefined) opts.metadata = metadata;
-		await env.KV.put(key, value, opts);
-		return new Response(null, { status: 204, headers: kvHeaders() });
-	}
 
-	if (req.method === "DELETE" && url.pathname === "/kv/del") {
-		const key = validKey(url.searchParams.get("k"));
-		if (!key) return kvError(400, "invalid key");
-		await env.KV.delete(key);
-		return new Response(null, { status: 204, headers: kvHeaders() });
-	}
+		if (req.method === "PUT" && url.pathname === "/kv/put") {
+			const key = validKey(url.searchParams.get("k"));
+			if (!key) return kvError(400, "invalid key");
+			const rawTtl = url.searchParams.get("ttl");
+			let expirationTtl: number | undefined;
+			if (rawTtl !== null && rawTtl !== "") {
+				const n = Number(rawTtl);
+				if (!Number.isInteger(n) || n < MIN_TTL_SEC) {
+					return kvError(400, "invalid ttl");
+				}
+				expirationTtl = n;
+			}
+			const rawMeta = req.headers.get(KV_META_HEADER);
+			let metadata: unknown;
+			if (rawMeta !== null && rawMeta !== "") {
+				metadata = decodeBase64UrlJson(rawMeta);
+				if (metadata === undefined) return kvError(400, "invalid metadata");
+			}
+			const value = await req.text();
+			const opts: { expirationTtl?: number; metadata?: unknown } = {};
+			if (expirationTtl !== undefined) opts.expirationTtl = expirationTtl;
+			if (metadata !== undefined) opts.metadata = metadata;
+			await env.KV.put(key, value, opts);
+			return new Response(null, { status: 204, headers: kvHeaders() });
+		}
 
-	if (req.method === "GET" && url.pathname === "/kv/list") {
-		const prefix = url.searchParams.get("prefix") ?? "";
-		const cursor = url.searchParams.get("cursor") || undefined;
-		const page = await env.KV.list({
-			...(prefix ? { prefix } : {}),
-			...(cursor ? { cursor } : {}),
-			limit: 1000,
-		});
-		return Response.json(
-			{
-				keys: page.keys.map((k) => ({
-					name: k.name,
-					...(k.metadata !== undefined ? { metadata: k.metadata } : {}),
-				})),
-				...(page.list_complete ? {} : { cursor: page.cursor }),
-			},
-			{ status: 200, headers: kvHeaders() },
-		);
+		if (req.method === "DELETE" && url.pathname === "/kv/del") {
+			const key = validKey(url.searchParams.get("k"));
+			if (!key) return kvError(400, "invalid key");
+			await env.KV.delete(key);
+			return new Response(null, { status: 204, headers: kvHeaders() });
+		}
+
+		if (req.method === "GET" && url.pathname === "/kv/list") {
+			const prefix = url.searchParams.get("prefix") ?? "";
+			const cursor = url.searchParams.get("cursor") || undefined;
+			const page = await env.KV.list({
+				...(prefix ? { prefix } : {}),
+				...(cursor ? { cursor } : {}),
+				limit: 1000,
+			});
+			return Response.json(
+				{
+					keys: page.keys.map((k) => ({
+						name: k.name,
+						...(k.metadata !== undefined ? { metadata: k.metadata } : {}),
+					})),
+					...(page.list_complete ? {} : { cursor: page.cursor }),
+				},
+				{ status: 200, headers: kvHeaders() },
+			);
+		}
+	} catch {
+		return kvError(502, "kv error");
 	}
 
 	return undefined;

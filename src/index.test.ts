@@ -96,3 +96,25 @@ test("GET /info reports pending as a number, migrating an old state", async () =
 	assert.equal(body.pending, 1);
 	assert.equal(body.commit, "c");
 });
+
+test("PROXY_SECRET is refused on admin routes and GET /sync is rejected", async () => {
+	assert.equal(
+		(await call("/info", { headers: { authorization: "Bearer proxy" } }))
+			.status,
+		404,
+	);
+	assert.equal(
+		(
+			await call("/unpack", {
+				method: "POST",
+				headers: { authorization: "Bearer proxy" },
+				body: "{}",
+			})
+		).status,
+		404,
+	);
+	assert.equal(
+		(await call("/sync", { headers: { authorization: "Bearer sync" } })).status,
+		404,
+	);
+});

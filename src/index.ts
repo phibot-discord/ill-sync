@@ -70,7 +70,7 @@ export default {
 				(await proxyAlias(req, api));
 			if (proxied) return proxied;
 		}
-		const secrets = [env.SYNC_SECRET, env.PROXY_SECRET, env.UNPACK_SECRET];
+		const secrets = [env.SYNC_SECRET, env.UNPACK_SECRET];
 		if (!bearerAuthorized(req.headers.get("authorization"), secrets)) {
 			return new Response("not found", { status: 404 });
 		}
@@ -83,10 +83,7 @@ export default {
 		if (req.method === "POST" && url.pathname === "/unpack") {
 			return forwardUnpack(env, await req.text());
 		}
-		if (
-			(req.method === "POST" || req.method === "GET") &&
-			url.pathname === "/sync"
-		) {
+		if (req.method === "POST" && url.pathname === "/sync") {
 			return Response.json(await syncAll(env, true));
 		}
 		return new Response("not found", { status: 404 });

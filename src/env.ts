@@ -33,6 +33,7 @@ export type R2Bucket = {
 
 export type KVNamespace = {
 	get(key: string, type?: "text"): Promise<string | null>;
+	get(keys: string[], type: "text"): Promise<Map<string, string | null>>;
 	put(
 		key: string,
 		value: string,
