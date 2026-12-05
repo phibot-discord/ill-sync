@@ -24,7 +24,16 @@ export const PUBLIC_ASSET_PREFIXES = [
 	"history/",
 ] as const;
 
+/** Must stay in sync with webui/src/lib/assets.ts LINKED_PREFIXES */
+export const LINKED_ASSET_PREFIXES = ["texts/", "deduction/"] as const;
+
 export type AssetIndexFile = { key: string; size: number; v?: string };
+
+export type AssetIndexOptions = {
+	force?: boolean;
+	changed?: boolean;
+	now?: number;
+};
 
 function shortVersion(etag: string | undefined): string | undefined {
 	if (!etag) return undefined;
@@ -70,11 +79,29 @@ async function listPrefix(env: Env, prefix: string): Promise<AssetIndexFile[]> {
 
 export async function syncAssetIndex(
 	env: Env,
-): Promise<{ count: number; updated: boolean }> {
-	const groups = await Promise.all(
-		PUBLIC_ASSET_PREFIXES.map((prefix) => listPrefix(env, prefix)),
-	);
-	const files = groups.flat().sort((a, b) => a.key.localeCompare(b.key));
+	opts: AssetIndexOptions = {},
+): Promise<{ count: number; updated: boolean; skipped?: boolean }> {
+	const existing = await env.ILLS.head(ASSET_INDEX_KEY);
+	const now = opts.now ?? Date.now();
+	const hourlyWindow = new Date(now).getUTCMinutes() < 15;
+	if (!opts.force && !opts.changed && existing && !hourlyWindow) {
+		const count = Number(existing.customMetadata?.fileCount);
+		return {
+			count: Number.isFinite(count) && count >= 0 ? count : 0,
+			updated: false,
+			skipped: true,
+		};
+	}
+	const [publicGroups, linkedGroups] = await Promise.all([
+		Promise.all(
+			PUBLIC_ASSET_PREFIXES.map((prefix) => listPrefix(env, prefix)),
+		),
+		Promise.all(
+			LINKED_ASSET_PREFIXES.map((prefix) => listPrefix(env, prefix)),
+		),
+	]);
+	const files = publicGroups.flat().sort((a, b) => a.key.localeCompare(b.key));
+	const linked = linkedGroups.flat().sort((a, b) => a.key.localeCompare(b.key));
 	if (files.length > LIST_MAX) {
 		throw new Error(`asset index exceeded ${LIST_MAX} total files`);
 	}
@@ -82,9 +109,8 @@ export async function syncAssetIndex(
 		/\/+$/,
 		"",
 	);
-	const body = JSON.stringify({ base, files });
+	const body = JSON.stringify({ base, files, linked });
 	const sha = await sha256Hex(body);
-	const existing = await env.ILLS.head(ASSET_INDEX_KEY);
 	if (existing?.customMetadata?.contentSha === sha) {
 		return { count: files.length, updated: false };
 	}
@@ -93,7 +119,7 @@ export async function syncAssetIndex(
 			contentType: "application/json; charset=utf-8",
 			cacheControl: INDEX_CACHE,
 		},
-		customMetadata: { contentSha: sha },
+		customMetadata: { contentSha: sha, fileCount: String(files.length) },
 	});
 	return { count: files.length, updated: true };
 }

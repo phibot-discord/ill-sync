@@ -1,4 +1,4 @@
-import { errText, NO_CACHE, type R2Bucket, sha256Hex } from "./env.ts";
+import { errText, INFO_CACHE, type R2Bucket, sha256Hex } from "./env.ts";
 import type { InfoState } from "./state.ts";
 
 export const DEFAULT_ALIAS_EXPORT_URL =
@@ -129,7 +129,7 @@ export async function syncAliases(
 			await deps.bucket.put(deps.key, body, {
 				httpMetadata: {
 					contentType: "application/json; charset=utf-8",
-					cacheControl: NO_CACHE,
+					cacheControl: INFO_CACHE,
 				},
 				customMetadata: { aliasesSha: sha },
 			});

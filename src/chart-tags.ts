@@ -1,4 +1,4 @@
-import { errText, NO_CACHE, type R2Bucket, sha256Hex } from "./env.ts";
+import { errText, INFO_CACHE, type R2Bucket, sha256Hex } from "./env.ts";
 import type { InfoState } from "./state.ts";
 
 export const DEFAULT_KYOU_ORIGIN = "https://kyou.net.cn";
@@ -468,7 +468,7 @@ export async function syncChartTags(
 				{
 					httpMetadata: {
 						contentType: "application/json; charset=utf-8",
-						cacheControl: NO_CACHE,
+						cacheControl: INFO_CACHE,
 					},
 					customMetadata: { chartTagsSha: sha },
 				},

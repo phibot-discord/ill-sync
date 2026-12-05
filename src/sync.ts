@@ -5,7 +5,7 @@ import {
 	errText,
 	type FileEnt,
 	IMAGE_CACHE,
-	NO_CACHE,
+	INFO_CACHE,
 	type R2Bucket,
 	sha256Hex,
 } from "./env.ts";
@@ -372,7 +372,7 @@ async function putInfoFile(
 	if (existing?.customMetadata?.contentSha === sha)
 		return { copied: false, sha };
 	await env.ILLS.put(key, buf, {
-		httpMetadata: { contentType: mimeOf(path), cacheControl: NO_CACHE },
+		httpMetadata: { contentType: mimeOf(path), cacheControl: INFO_CACHE },
 		customMetadata: { contentSha: sha, gitCommit: commit },
 	});
 	return { copied: true, sha };
@@ -649,7 +649,7 @@ async function syncTagTree(env: Env, state: InfoState): Promise<boolean> {
 	await env.ILLS.put(`${infoPrefixOf(env)}/tagTree.json`, text, {
 		httpMetadata: {
 			contentType: "application/json; charset=utf-8",
-			cacheControl: NO_CACHE,
+			cacheControl: INFO_CACHE,
 		},
 		customMetadata: { tagTreeSha: sha },
 	});

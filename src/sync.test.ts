@@ -226,7 +226,7 @@ test("info: a first run mirrors the files and writes a state consumers read as r
 		assert.equal(bucket.text("info/chaplist.yaml"), "chap: 1\n");
 		assert.equal(bucket.text("info/nicklist.yaml"), "a: [x]\n");
 		const yaml = bucket.objects.get("info/nicklist.yaml")?.options;
-		assert.equal(yaml?.httpMetadata?.cacheControl, "no-cache");
+		assert.equal(yaml?.httpMetadata?.cacheControl, "public, max-age=300");
 		assert.match(yaml?.customMetadata?.contentSha ?? "", /^[0-9a-f]{64}$/);
 		assert.equal(bucket.text("html/otherimg/A.png"), "png:gA");
 		assert.ok(bucket.objects.has("html/otherimg/B.png"));

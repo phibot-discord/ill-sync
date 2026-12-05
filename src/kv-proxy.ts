@@ -1,4 +1,4 @@
-import type { Env } from "./env.ts";
+import type { Env, KVGetOptions } from "./env.ts";
 import { readBodyCapped } from "./proxy.ts";
 
 /** Identifies a genuine KV gateway response (distinguishes a missing KV key from an unrouted 404) */
@@ -11,6 +11,18 @@ const MAX_MGET_BODY_BYTES = 64 * 1024;
 const MAX_VALUE_BYTES = 25 * 1024 * 1024;
 const MIN_TTL_SEC = 60;
 const MAX_TTL_SEC = 2_147_483_647;
+const MAX_CACHE_TTL_SEC = 86_400;
+
+function parseCacheTtl(raw: unknown): number | undefined {
+	if (raw == null || raw === "") return undefined;
+	const n = Number(raw);
+	if (!Number.isInteger(n) || n < MIN_TTL_SEC) return undefined;
+	return Math.min(n, MAX_CACHE_TTL_SEC);
+}
+
+function getOptions(cacheTtl: number | undefined): KVGetOptions {
+	return cacheTtl ? { type: "text", cacheTtl } : "text";
+}
 
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).byteLength;
 
@@ -68,7 +80,8 @@ export async function proxyKv(
 		if (req.method === "GET" && url.pathname === "/kv/get") {
 			const key = validKey(url.searchParams.get("k"));
 			if (!key) return kvError(400, "invalid key");
-			const val = await env.KV.get(key, "text");
+			const cacheTtl = parseCacheTtl(url.searchParams.get("cacheTtl"));
+			const val = await env.KV.get(key, getOptions(cacheTtl));
 			if (val === null) {
 				return new Response(null, { status: 404, headers: kvHeaders() });
 			}
@@ -87,7 +100,8 @@ export async function proxyKv(
 			} catch {
 				return kvError(400, "invalid json");
 			}
-			const keys = (parsed as { keys?: unknown })?.keys;
+			const bodyObj = parsed as { keys?: unknown; cacheTtl?: unknown };
+			const keys = bodyObj?.keys;
 			if (
 				!Array.isArray(keys) ||
 				keys.length === 0 ||
@@ -98,15 +112,17 @@ export async function proxyKv(
 			) {
 				return kvError(400, "invalid keys");
 			}
+			const cacheTtl = parseCacheTtl(bodyObj?.cacheTtl);
+			const opts = getOptions(cacheTtl);
 			const uniqueKeys = [...new Set(keys)];
 			const values: Record<string, string | null> = Object.create(null);
-			const bulk = await env.KV.get(uniqueKeys, "text");
+			const bulk = await env.KV.get(uniqueKeys, opts);
 			if (bulk instanceof Map) {
 				for (const k of uniqueKeys) values[k] = bulk.get(k) ?? null;
 			} else {
 				const results = await Promise.all(
 					uniqueKeys.map(
-						async (k) => [k, await env.KV?.get(k, "text")] as const,
+						async (k) => [k, await env.KV?.get(k, opts)] as const,
 					),
 				);
 				for (const [k, v] of results) values[k] = v ?? null;

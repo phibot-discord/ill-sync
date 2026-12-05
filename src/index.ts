@@ -25,19 +25,26 @@ function chartTagApi(env: Env): string {
 async function syncAll(env: Env, force: boolean) {
 	let info: ReturnType<typeof publicInfoState> | { lastError: string };
 	let ill: ReturnType<typeof publicIllState> | { lastError: string };
-	let assetIndex: { count: number; updated: boolean } | { lastError: string };
+	let assetIndex:
+		| { count: number; updated: boolean; skipped?: boolean }
+		| { lastError: string };
+	let changed = false;
 	try {
-		info = publicInfoState(await syncInfo(env, { force }));
+		const infoState = await syncInfo(env, { force });
+		if ((infoState.lastRun?.copied ?? 0) > 0) changed = true;
+		info = publicInfoState(infoState);
 	} catch (err) {
 		info = { lastError: errText(err) };
 	}
 	try {
-		ill = publicIllState(await syncIlls(env, { force }));
+		const illState = await syncIlls(env, { force });
+		if ((illState.lastRun?.copied ?? 0) > 0) changed = true;
+		ill = publicIllState(illState);
 	} catch (err) {
 		ill = { lastError: errText(err) };
 	}
 	try {
-		assetIndex = await syncAssetIndex(env);
+		assetIndex = await syncAssetIndex(env, { force, changed });
 	} catch (err) {
 		assetIndex = { lastError: errText(err) };
 	}

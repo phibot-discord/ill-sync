@@ -33,9 +33,14 @@ export type R2Bucket = {
 	}>;
 };
 
+export type KVGetOptions = "text" | { type: "text"; cacheTtl?: number };
+
 export type KVNamespace = {
-	get(key: string, type?: "text"): Promise<string | null>;
-	get(keys: string[], type: "text"): Promise<Map<string, string | null>>;
+	get(key: string, options?: KVGetOptions): Promise<string | null>;
+	get(
+		keys: string[],
+		options: KVGetOptions,
+	): Promise<Map<string, string | null>>;
 	put(
 		key: string,
 		value: string,
@@ -84,6 +89,7 @@ export type FileEnt = { path: string; sha: string; size: number };
 
 export const IMAGE_CACHE =
 	"public, max-age=86400, stale-while-revalidate=604800";
+export const INFO_CACHE = "public, max-age=300";
 export const NO_CACHE = "no-cache";
 
 export function errText(err: unknown): string {

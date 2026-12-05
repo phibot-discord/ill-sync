@@ -107,7 +107,7 @@ test("a new snapshot is written to R2 with sha, counts and upstream etag", async
 		meta?.httpMetadata?.contentType,
 		"application/json; charset=utf-8",
 	);
-	assert.equal(meta?.httpMetadata?.cacheControl, "no-cache");
+	assert.equal(meta?.httpMetadata?.cacheControl, "public, max-age=300");
 	assert.equal(meta?.customMetadata?.aliasesSha, body.sha);
 	assert.equal(state.aliasesSha, body.sha);
 	assert.equal(state.aliasesEtag, 'W/"7ed0-abc"');

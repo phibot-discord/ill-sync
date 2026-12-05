@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { KVNamespace } from "./env.ts";
+import type { KVGetOptions, KVNamespace } from "./env.ts";
 import worker from "./index.ts";
 import { KV_PROXY_MARKER } from "./kv-proxy.ts";
 import { FakeBucket, testEnv } from "./test-fakes.ts";
 
 class FakeKv implements KVNamespace {
 	data = new Map<string, { value: string; ttl?: number; metadata?: unknown }>();
+	getOpts: KVGetOptions[] = [];
 
-	get(key: string, type?: "text"): Promise<string | null>;
-	get(keys: string[], type: "text"): Promise<Map<string, string | null>>;
-	async get(key: string | string[]) {
+	get(key: string, options?: KVGetOptions): Promise<string | null>;
+	get(
+		keys: string[],
+		options: KVGetOptions,
+	): Promise<Map<string, string | null>>;
+	async get(key: string | string[], options?: KVGetOptions) {
+		if (options !== undefined) this.getOpts.push(options);
 		if (Array.isArray(key)) {
 			const out = new Map<string, string | null>();
 			for (const k of key) out.set(k, this.data.get(k)?.value ?? null);
@@ -98,18 +103,27 @@ test("KV gateway requires PROXY_SECRET and marks every response with x-phi-kv: 1
 	assert.equal(got.headers.get(KV_PROXY_MARKER), "1");
 	assert.equal(await got.text(), '{"d":"hello"}');
 
-	// MGET batches multiple keys
+	// GET with cacheTtl forwards edge cacheTtl option
+	const gotTtl = await call("/kv/get?k=phi:a&cacheTtl=300", { headers }, e);
+	assert.equal(gotTtl.status, 200);
+	assert.deepEqual(kv.getOpts.at(-1), { type: "text", cacheTtl: 300 });
+
+	// MGET batches multiple keys and forwards optional cacheTtl
 	await kv.put("phi:b", '{"d":"world"}');
 	const mget = await call(
 		"/kv/mget",
 		{
 			method: "POST",
 			headers: { ...headers, "content-type": "application/json" },
-			body: JSON.stringify({ keys: ["phi:a", "phi:b", "phi:missing"] }),
+			body: JSON.stringify({
+				keys: ["phi:a", "phi:b", "phi:missing"],
+				cacheTtl: 600,
+			}),
 		},
 		e,
 	);
 	assert.equal(mget.status, 200);
+	assert.deepEqual(kv.getOpts.at(-1), { type: "text", cacheTtl: 600 });
 	assert.deepEqual(await mget.json(), {
 		values: {
 			"phi:a": '{"d":"hello"}',
