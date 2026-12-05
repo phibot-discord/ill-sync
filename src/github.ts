@@ -38,7 +38,10 @@ async function headCommitGit(
 			signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
 		},
 	);
-	if (!res.ok) return undefined;
+	if (!res.ok) {
+		await res.body?.cancel().catch(() => undefined);
+		return undefined;
+	}
 	const text = await res.text();
 	const escaped = ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	const match = text.match(
@@ -58,7 +61,10 @@ async function headCommitAtom(
 			signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
 		},
 	);
-	if (!res.ok) return undefined;
+	if (!res.ok) {
+		await res.body?.cancel().catch(() => undefined);
+		return undefined;
+	}
 	const text = await res.text();
 	return sha40(text.match(/Commit\/([a-f0-9]{40})/)?.[1]);
 }
@@ -188,7 +194,10 @@ export async function readPhigrosVersion(
 					signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
 				},
 			);
-			if (!res.ok) return undefined;
+			if (!res.ok) {
+				await res.body?.cancel().catch(() => undefined);
+				return undefined;
+			}
 			const json = (await res.json()) as { version_label?: string };
 			return { phigros: json.version_label || String(n), phigrosVerNum: n };
 		} catch {

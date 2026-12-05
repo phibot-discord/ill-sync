@@ -168,42 +168,68 @@ function narrow<T>(list: T[], keep: (item: T) => boolean): T[] {
 	return kept.length ? kept : list;
 }
 
-function candidates(song: KyouSong, catalog: CatalogSong[]): CatalogSong[] {
+type IndexedCatalog = {
+	song: CatalogSong;
+	foldedTitle: string;
+	foldedChapter?: string;
+};
+
+function candidates(
+	song: KyouSong,
+	indexed: IndexedCatalog[],
+	byTitle: Map<string, IndexedCatalog[]>,
+): CatalogSong[] {
 	const key = foldTitle(song.title);
 	if (!key) return [];
-	let found = catalog.filter((c) => foldTitle(c.title) === key);
+	let found = byTitle.get(key) ?? [];
 	let prefix = false;
 	if (!found.length) {
 		prefix = true;
-		found = catalog.filter((c) => {
-			const other = foldTitle(c.title);
+		found = indexed.filter((c) => {
+			const other = c.foldedTitle;
 			const [short, long] =
 				other.length < key.length ? [other, key] : [key, other];
 			return short.length >= 3 && long.startsWith(short);
 		});
 	}
-	const sameBpm = (c: CatalogSong) =>
-		song.bpm === undefined || c.bpm === undefined || c.bpm === song.bpm;
+	const sameBpm = (c: IndexedCatalog) =>
+		song.bpm === undefined ||
+		c.song.bpm === undefined ||
+		c.song.bpm === song.bpm;
 	if (prefix) found = found.filter(sameBpm);
 	if (found.length > 1 && song.bpm !== undefined)
-		found = narrow(found, (c) => c.bpm === song.bpm);
+		found = narrow(found, (c) => c.song.bpm === song.bpm);
 	if (found.length > 1 && song.pack) {
 		const pack = foldTitle(song.pack);
-		found = narrow(found, (c) => !!c.chapter && foldTitle(c.chapter) === pack);
+		found = narrow(found, (c) => c.foldedChapter === pack);
 	}
-	return found;
+	return found.map((c) => c.song);
 }
 
 export function matchSongs(
 	songs: KyouSong[],
 	catalog: CatalogSong[],
 ): { ids: Map<string, string>; unmatched: KyouSong[] } {
+	const indexed: IndexedCatalog[] = [];
+	const byTitle = new Map<string, IndexedCatalog[]>();
+	for (const song of catalog) {
+		const foldedTitle = foldTitle(song.title);
+		const entry: IndexedCatalog = {
+			song,
+			foldedTitle,
+			foldedChapter: song.chapter ? foldTitle(song.chapter) : undefined,
+		};
+		indexed.push(entry);
+		const list = byTitle.get(foldedTitle);
+		if (list) list.push(entry);
+		else byTitle.set(foldedTitle, [entry]);
+	}
 	const picked = new Map<string, string>();
 	const unmatched: KyouSong[] = [];
 	const claims = new Map<string, string[]>();
 	for (const song of songs) {
 		if (!song.playable) continue;
-		const found = candidates(song, catalog);
+		const found = candidates(song, indexed, byTitle);
 		const id = found.length === 1 ? found[0]?.id : undefined;
 		if (!id) {
 			unmatched.push(song);
@@ -212,11 +238,12 @@ export function matchSongs(
 		picked.set(song.id, id);
 		claims.set(id, [...(claims.get(id) ?? []), song.id]);
 	}
+	const byKyouId = new Map(songs.map((s) => [s.id, s]));
 	for (const [, kyouIds] of claims) {
 		if (kyouIds.length < 2) continue;
 		for (const kyouId of kyouIds) {
 			picked.delete(kyouId);
-			const song = songs.find((s) => s.id === kyouId);
+			const song = byKyouId.get(kyouId);
 			if (song) unmatched.push(song);
 		}
 	}
@@ -391,7 +418,10 @@ async function readCatalog(
 		bucket.get(`${prefix}/info.csv`),
 		bucket.get(`${prefix}/infolist.json`),
 	]);
-	if (!csv) throw new Error("no info.csv in R2");
+	if (!csv) {
+		await infolist?.body?.cancel().catch(() => undefined);
+		throw new Error("no info.csv in R2");
+	}
 	let extra: unknown = {};
 	try {
 		extra = infolist ? JSON.parse(await infolist.text()) : {};

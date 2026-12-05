@@ -7,6 +7,7 @@
 		"deploy": "wrangler deploy",
 		"dev": "wrangler dev --test-scheduled",
 		"test": "node --experimental-strip-types --test src/*.test.ts",
+		"typecheck": "tsc --noEmit",
 		"fmt": "pnpx @biomejs/biome format --write"
 	},
 	"devDependencies": {

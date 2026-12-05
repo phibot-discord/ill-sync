@@ -239,23 +239,25 @@ function idle(state: QueueState, commit: string | undefined): RunSummary {
 export async function loadIllState(env: Env): Promise<Loaded<IllState>> {
 	const dirs = dirsOf(env);
 	const set = new Set(dirs);
-	const { raw, baseline } = await loadRaw(env.ILLS, ILL_STATE_KEY);
+	const { raw, baseline, etag } = await loadRaw(env.ILLS, ILL_STATE_KEY);
 	return {
 		state: parseIllState(raw, (path) => wanted(set, path), dirs),
 		baseline,
+		etag,
 	};
 }
 
 export async function loadInfoState(env: Env): Promise<Loaded<InfoState>> {
 	const files = new Set(infoFileNames(env));
 	const html = htmlConfig(env);
-	const { raw, baseline } = await loadRaw(env.ILLS, INFO_STATE_KEY);
+	const { raw, baseline, etag } = await loadRaw(env.ILLS, INFO_STATE_KEY);
 	return {
 		state: parseInfoState(
 			raw,
 			(path) => files.has(path) || htmlWanted(html, path),
 		),
 		baseline,
+		etag,
 	};
 }
 
@@ -425,19 +427,20 @@ async function refreshIllQueue(
 
 /** Queue drained: prune the manifest and R2 per owned dir (P8); a dir with an empty listing is left alone (likely a GitHub glitch) */
 async function finishIlls(env: Env, state: IllState, target: string) {
+	if (state.live.length) {
+		for (const dir of dirsOf(env)) {
+			const names = state.live
+				.filter((path) => path.startsWith(`${dir}/`))
+				.map((path) => path.slice(dir.length + 1));
+			if (names.length)
+				await dropStale(env.ILLS, r2Key(env, `${dir}/`), new Set(names));
+		}
+		const keep = new Set(state.live);
+		for (const path of Object.keys(state.manifest)) {
+			if (!keep.has(path)) delete state.manifest[path];
+		}
+	}
 	state.commit = target;
-	if (!state.live.length) return;
-	const keep = new Set(state.live);
-	for (const path of Object.keys(state.manifest)) {
-		if (!keep.has(path)) delete state.manifest[path];
-	}
-	for (const dir of dirsOf(env)) {
-		const names = state.live
-			.filter((path) => path.startsWith(`${dir}/`))
-			.map((path) => path.slice(dir.length + 1));
-		if (names.length)
-			await dropStale(env.ILLS, r2Key(env, `${dir}/`), new Set(names));
-	}
 }
 
 /** `lastError` is the run's first error; a run held back by the GitHub backoff keeps the one that set it */
@@ -454,7 +457,7 @@ export async function syncIlls(
 	opts: SyncOptions = {},
 ): Promise<IllState> {
 	const now = opts.now ?? Date.now();
-	const { state, baseline } = await loadIllState(env);
+	const { state, baseline, etag } = await loadIllState(env);
 	const blocked = !opts.force && listBlocked(state, now);
 	let listed = false;
 	let error: string | undefined;
@@ -501,6 +504,8 @@ export async function syncIlls(
 		state,
 		() => illStateBody(state),
 		baseline,
+		new Date(now),
+		etag,
 	);
 	return state;
 }
@@ -579,12 +584,6 @@ async function finishInfo(env: Env, state: InfoState, target: string) {
 	if (state.changed || !state.commit) state.commit = target;
 	state.changed = undefined;
 	if (state.htmlCommit !== target) return;
-	state.head = target;
-	const keep = new Set(state.live);
-	for (const path of Object.keys(state.manifest)) {
-		if (path.startsWith("html/") && !keep.has(path))
-			delete state.manifest[path];
-	}
 	const htmlKeep = state.live.map(htmlRel);
 	for (const dir of new Set(htmlKeep.map(dirOf).filter(Boolean))) {
 		const dirKeep = new Set(
@@ -594,6 +593,12 @@ async function finishInfo(env: Env, state: InfoState, target: string) {
 		);
 		await dropStale(env.ILLS, `${htmlPrefixOf(env)}/${dir}/`, dirKeep);
 	}
+	const keep = new Set(state.live);
+	for (const path of Object.keys(state.manifest)) {
+		if (path.startsWith("html/") && !keep.has(path))
+			delete state.manifest[path];
+	}
+	state.head = target;
 }
 
 /** `levelsSha` hashes phi-unpackd's info file etags, so a new APK reloads consumers without a phi-plugin commit (P1) */
@@ -616,10 +621,10 @@ export async function syncLevels(env: Env, state: InfoState): Promise<boolean> {
 	);
 	state.levelsError = undefined;
 	if (sha === state.levelsSha) return false;
-	state.levelsSha = sha;
 	const csv = await env.ILLS.get(`${prefix}info.csv`);
-	if (csv) {
-		const summary = summarizeInfoCsv(await csv.text());
+	const summary = csv ? summarizeInfoCsv(await csv.text()) : undefined;
+	state.levelsSha = sha;
+	if (summary) {
 		state.levelsSongs = summary.songs;
 		state.levelsMax = summary.maxDifficulty;
 	}
@@ -631,7 +636,10 @@ async function syncTagTree(env: Env, state: InfoState): Promise<boolean> {
 		headers: { Accept: "application/json", "User-Agent": "phi-ill-sync" },
 		signal: AbortSignal.timeout(20_000),
 	});
-	if (!res.ok) throw new Error(`tagTree ${res.status}`);
+	if (!res.ok) {
+		await res.body?.cancel().catch(() => undefined);
+		throw new Error(`tagTree ${res.status}`);
+	}
 	const text = await res.text();
 	const parsed = JSON.parse(text) as unknown;
 	if (!parsed || typeof parsed !== "object") throw new Error("tagTree invalid");
@@ -655,7 +663,7 @@ export async function syncInfo(
 	opts: SyncOptions = {},
 ): Promise<InfoState> {
 	const now = opts.now ?? Date.now();
-	const { state, baseline } = await loadInfoState(env);
+	const { state, baseline, etag } = await loadInfoState(env);
 	await syncAliases(state, {
 		bucket: env.ILLS,
 		key: `${infoPrefixOf(env)}/aliases.json`,
@@ -733,6 +741,8 @@ export async function syncInfo(
 		state,
 		() => infoStateBody(state),
 		baseline,
+		new Date(now),
+		etag,
 	);
 	return state;
 }

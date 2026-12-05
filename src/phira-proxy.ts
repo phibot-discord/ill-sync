@@ -12,6 +12,7 @@ export function phiraProxyTarget(
 		return;
 	}
 	if (url.protocol !== "https:") return;
+	if (url.username || url.password || url.port) return;
 	if (!PHIRA_HOST.test(url.hostname)) return;
 	return url.href;
 }

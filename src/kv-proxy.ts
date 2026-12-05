@@ -1,11 +1,16 @@
 import type { Env } from "./env.ts";
+import { readBodyCapped } from "./proxy.ts";
 
 /** Identifies a genuine KV gateway response (distinguishes a missing KV key from an unrouted 404) */
 export const KV_PROXY_MARKER = "x-phi-kv";
 const KV_META_HEADER = "x-kv-meta";
 const MAX_KEY_BYTES = 512;
+const MAX_META_BYTES = 1024;
 const MAX_MGET_KEYS = 32;
+const MAX_MGET_BODY_BYTES = 64 * 1024;
+const MAX_VALUE_BYTES = 25 * 1024 * 1024;
 const MIN_TTL_SEC = 60;
+const MAX_TTL_SEC = 2_147_483_647;
 
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).byteLength;
 
@@ -32,7 +37,8 @@ function kvError(status: number, error: string): Response {
 }
 
 function validKey(raw: string | null): string | undefined {
-	if (!raw || utf8Bytes(raw) > MAX_KEY_BYTES) return undefined;
+	if (!raw || raw === "." || raw === ".." || utf8Bytes(raw) > MAX_KEY_BYTES)
+		return undefined;
 	return raw;
 }
 
@@ -41,6 +47,7 @@ function decodeBase64UrlJson(raw: string): unknown | undefined {
 		const b64 = raw.replace(/-/g, "+").replace(/_/g, "/");
 		const pad = (4 - (b64.length % 4)) % 4;
 		const bin = atob(`${b64}${"=".repeat(pad)}`);
+		if (bin.length > MAX_META_BYTES) return undefined;
 		const bytes = new Uint8Array(bin.length);
 		for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
 		return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
@@ -72,9 +79,11 @@ export async function proxyKv(
 		}
 
 		if (req.method === "POST" && url.pathname === "/kv/mget") {
+			const rawBody = await readBodyCapped(req, MAX_MGET_BODY_BYTES);
+			if (rawBody === "large") return kvError(413, "body too large");
 			let parsed: unknown;
 			try {
-				parsed = await req.json();
+				parsed = JSON.parse(new TextDecoder().decode(rawBody));
 			} catch {
 				return kvError(400, "invalid json");
 			}
@@ -89,13 +98,16 @@ export async function proxyKv(
 			) {
 				return kvError(400, "invalid keys");
 			}
-			const values: Record<string, string | null> = {};
-			const bulk = await env.KV.get(keys, "text");
+			const uniqueKeys = [...new Set(keys)];
+			const values: Record<string, string | null> = Object.create(null);
+			const bulk = await env.KV.get(uniqueKeys, "text");
 			if (bulk instanceof Map) {
-				for (const k of keys) values[k] = bulk.get(k) ?? null;
+				for (const k of uniqueKeys) values[k] = bulk.get(k) ?? null;
 			} else {
 				const results = await Promise.all(
-					keys.map(async (k) => [k, await env.KV?.get(k, "text")] as const),
+					uniqueKeys.map(
+						async (k) => [k, await env.KV?.get(k, "text")] as const,
+					),
 				);
 				for (const [k, v] of results) values[k] = v ?? null;
 			}
@@ -109,7 +121,7 @@ export async function proxyKv(
 			let expirationTtl: number | undefined;
 			if (rawTtl !== null && rawTtl !== "") {
 				const n = Number(rawTtl);
-				if (!Number.isInteger(n) || n < MIN_TTL_SEC) {
+				if (!Number.isInteger(n) || n < MIN_TTL_SEC || n > MAX_TTL_SEC) {
 					return kvError(400, "invalid ttl");
 				}
 				expirationTtl = n;
@@ -120,7 +132,9 @@ export async function proxyKv(
 				metadata = decodeBase64UrlJson(rawMeta);
 				if (metadata === undefined) return kvError(400, "invalid metadata");
 			}
-			const value = await req.text();
+			const rawValue = await readBodyCapped(req, MAX_VALUE_BYTES);
+			if (rawValue === "large") return kvError(413, "value too large");
+			const value = new TextDecoder().decode(rawValue);
 			const opts: { expirationTtl?: number; metadata?: unknown } = {};
 			if (expirationTtl !== undefined) opts.expirationTtl = expirationTtl;
 			if (metadata !== undefined) opts.metadata = metadata;
@@ -137,6 +151,9 @@ export async function proxyKv(
 
 		if (req.method === "GET" && url.pathname === "/kv/list") {
 			const prefix = url.searchParams.get("prefix") ?? "";
+			if (utf8Bytes(prefix) > MAX_KEY_BYTES) {
+				return kvError(400, "invalid prefix");
+			}
 			const cursor = url.searchParams.get("cursor") || undefined;
 			const page = await env.KV.list({
 				...(prefix ? { prefix } : {}),
@@ -154,7 +171,11 @@ export async function proxyKv(
 				{ status: 200, headers: kvHeaders() },
 			);
 		}
-	} catch {
+	} catch (err) {
+		console.error(
+			"kv-proxy error",
+			err instanceof Error ? err.name : "error",
+		);
 		return kvError(502, "kv error");
 	}
 

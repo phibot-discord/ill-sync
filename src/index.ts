@@ -3,11 +3,20 @@ import { syncAssetIndex } from "./asset-index.ts";
 import { chartTagProxyUrl, DEFAULT_CHART_TAG_API } from "./chart-tag-proxy.ts";
 import { type Env, errText } from "./env.ts";
 import { isKvProxyPath, proxyKv } from "./kv-proxy.ts";
-import { proxyAlias, proxyChartTag, proxyPhira, proxyTap } from "./proxy.ts";
+import {
+	proxyAlias,
+	proxyChartTag,
+	proxyPhira,
+	proxyTap,
+	readBodyCapped,
+} from "./proxy.ts";
 import { bearerAuthorized, proxyAuthorized } from "./proxy-auth.ts";
 import { publicIllState, publicInfoState } from "./state.ts";
 import { loadIllState, loadInfoState, syncIlls, syncInfo } from "./sync.ts";
 import { forwardUnpack } from "./unpack-trigger.ts";
+
+const NO_STORE = { "cache-control": "no-store" };
+const MAX_UNPACK_BODY_BYTES = 1 * 1024 * 1024;
 
 function chartTagApi(env: Env): string {
 	return env.CHART_TAG_API?.trim() || DEFAULT_CHART_TAG_API;
@@ -54,15 +63,19 @@ export default {
 	async fetch(req: Request, env: Env): Promise<Response> {
 		const url = new URL(req.url);
 		const api = chartTagApi(env);
+		const isKv = isKvProxyPath(req.method, url.pathname);
 		const isProxy =
 			url.pathname === "/tap-proxy" ||
 			url.pathname === "/phira-proxy" ||
-			isKvProxyPath(req.method, url.pathname) ||
+			isKv ||
 			Boolean(chartTagProxyUrl(req.method, url.pathname, api)) ||
 			isAliasProxyPath(req.method, url.pathname);
 		if (isProxy) {
-			if (!proxyAuthorized(req.headers, env.PROXY_SECRET)) {
-				return new Response("unauthorized", { status: 401 });
+			const secret = isKv
+				? env.KV_PROXY_SECRET || env.PROXY_SECRET
+				: env.PROXY_SECRET;
+			if (!proxyAuthorized(req.headers, secret)) {
+				return new Response("unauthorized", { status: 401, headers: NO_STORE });
 			}
 			const proxied =
 				(await proxyKv(req, env)) ??
@@ -74,20 +87,31 @@ export default {
 		}
 		const secrets = [env.SYNC_SECRET, env.UNPACK_SECRET];
 		if (!bearerAuthorized(req.headers.get("authorization"), secrets)) {
-			return new Response("not found", { status: 404 });
+			return new Response("not found", { status: 404, headers: NO_STORE });
 		}
 		if (req.method === "GET" && url.pathname === "/") {
-			return Response.json(publicIllState((await loadIllState(env)).state));
+			return Response.json(publicIllState((await loadIllState(env)).state), {
+				headers: NO_STORE,
+			});
 		}
 		if (req.method === "GET" && url.pathname === "/info") {
-			return Response.json(publicInfoState((await loadInfoState(env)).state));
+			return Response.json(publicInfoState((await loadInfoState(env)).state), {
+				headers: NO_STORE,
+			});
 		}
 		if (req.method === "POST" && url.pathname === "/unpack") {
-			return forwardUnpack(env, await req.text());
+			const raw = await readBodyCapped(req, MAX_UNPACK_BODY_BYTES);
+			if (raw === "large") {
+				return Response.json(
+					{ error: "body too large" },
+					{ status: 413, headers: NO_STORE },
+				);
+			}
+			return forwardUnpack(env, new TextDecoder().decode(raw));
 		}
 		if (req.method === "POST" && url.pathname === "/sync") {
-			return Response.json(await syncAll(env, true));
+			return Response.json(await syncAll(env, true), { headers: NO_STORE });
 		}
-		return new Response("not found", { status: 404 });
+		return new Response("not found", { status: 404, headers: NO_STORE });
 	},
 };

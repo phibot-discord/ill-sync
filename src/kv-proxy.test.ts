@@ -8,7 +8,14 @@ import { FakeBucket, testEnv } from "./test-fakes.ts";
 class FakeKv implements KVNamespace {
 	data = new Map<string, { value: string; ttl?: number; metadata?: unknown }>();
 
-	async get(key: string) {
+	get(key: string, type?: "text"): Promise<string | null>;
+	get(keys: string[], type: "text"): Promise<Map<string, string | null>>;
+	async get(key: string | string[]) {
+		if (Array.isArray(key)) {
+			const out = new Map<string, string | null>();
+			for (const k of key) out.set(k, this.data.get(k)?.value ?? null);
+			return out;
+		}
 		return this.data.get(key)?.value ?? null;
 	}
 

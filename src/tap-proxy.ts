@@ -12,6 +12,7 @@ export function tapProxyTarget(
 		return;
 	}
 	if (url.protocol !== "https:") return;
+	if (url.username || url.password || url.port) return;
 	if (!TAP_HOST.test(url.hostname)) return;
 	return url.href;
 }

@@ -68,6 +68,10 @@ export class FakeBucket implements R2Bucket {
 		options?: R2PutOptions,
 	) {
 		this.ops.push(`put ${key}`);
+		if (options?.onlyIf?.etagMatches !== undefined) {
+			const cur = this.objects.get(key);
+			if (!cur || cur.etag !== options.onlyIf.etagMatches) return null;
+		}
 		const bytes = toBytes(value);
 		this.objects.set(key, { bytes, etag: etagOf(bytes), options });
 		return {};

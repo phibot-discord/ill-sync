@@ -2,8 +2,8 @@ import { type Env, sha256Hex } from "./env.ts";
 
 export const ASSET_INDEX_KEY = "_sync/assets-index.json";
 const DEFAULT_PUBLIC_BASE = "https://r2.phibot.dev";
-const LIST_PAGE_CAP = 20;
-const LIST_MAX = 8_000;
+const LIST_PAGE_CAP = 100;
+const LIST_MAX = 50_000;
 const INDEX_CACHE = "public, max-age=300";
 
 /** Must stay in sync with webui/src/lib/assets.ts PUBLIC_ASSET_PREFIXES */
@@ -38,7 +38,8 @@ function shortVersion(etag: string | undefined): string | undefined {
 async function listPrefix(env: Env, prefix: string): Promise<AssetIndexFile[]> {
 	const out: AssetIndexFile[] = [];
 	let cursor: string | undefined;
-	for (let page = 0; page < LIST_PAGE_CAP && out.length < LIST_MAX; page++) {
+	const seenCursors = new Set<string>();
+	for (let page = 0; page < LIST_PAGE_CAP; page++) {
 		const res = await env.ILLS.list({ prefix, cursor, limit: 1000 });
 		for (const obj of res.objects) {
 			if (!obj.key.startsWith(prefix) || obj.key === prefix) continue;
@@ -53,11 +54,18 @@ async function listPrefix(env: Env, prefix: string): Promise<AssetIndexFile[]> {
 						: 0,
 				...(v ? { v } : {}),
 			});
+			if (out.length > LIST_MAX) {
+				throw new Error(`asset index exceeded ${LIST_MAX} files under ${prefix}`);
+			}
 		}
-		if (!res.truncated || !res.cursor) break;
+		if (!res.truncated || !res.cursor) return out;
+		if (seenCursors.has(res.cursor)) {
+			throw new Error(`asset index repeated cursor under ${prefix}`);
+		}
+		seenCursors.add(res.cursor);
 		cursor = res.cursor;
 	}
-	return out;
+	throw new Error(`asset index truncated under ${prefix}`);
 }
 
 export async function syncAssetIndex(
@@ -66,10 +74,10 @@ export async function syncAssetIndex(
 	const groups = await Promise.all(
 		PUBLIC_ASSET_PREFIXES.map((prefix) => listPrefix(env, prefix)),
 	);
-	const files = groups
-		.flat()
-		.sort((a, b) => a.key.localeCompare(b.key))
-		.slice(0, LIST_MAX);
+	const files = groups.flat().sort((a, b) => a.key.localeCompare(b.key));
+	if (files.length > LIST_MAX) {
+		throw new Error(`asset index exceeded ${LIST_MAX} total files`);
+	}
 	const base = (env.ASSET_PUBLIC_BASE?.trim() || DEFAULT_PUBLIC_BASE).replace(
 		/\/+$/,
 		"",

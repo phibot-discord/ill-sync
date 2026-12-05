@@ -75,7 +75,7 @@ export type InfoState = QueueState & {
 	aliasesCheckedAt?: string;
 };
 
-export type Loaded<T> = { state: T; baseline?: string };
+export type Loaded<T> = { state: T; baseline?: string; etag?: string };
 
 type Raw = Record<string, unknown>;
 
@@ -279,15 +279,15 @@ export function stableKey(body: Raw): string {
 export async function loadRaw(
 	bucket: R2Bucket,
 	key: string,
-): Promise<{ raw?: Raw; baseline?: string }> {
+): Promise<{ raw?: Raw; baseline?: string; etag?: string }> {
 	const obj = await bucket.get(key);
 	if (!obj) return {};
 	try {
 		const raw = JSON.parse(await obj.text()) as unknown;
-		if (!isRecord(raw)) return {};
-		return { raw, baseline: stableKey(raw) };
+		if (!isRecord(raw)) return { etag: obj.etag };
+		return { raw, baseline: stableKey(raw), etag: obj.etag };
 	} catch {
-		return {};
+		return { etag: obj.etag };
 	}
 }
 
@@ -299,13 +299,15 @@ export async function saveIfChanged(
 	body: () => Raw,
 	baseline: string | undefined,
 	now = new Date(),
+	etag?: string,
 ): Promise<boolean> {
 	if (baseline !== undefined && stableKey(body()) === baseline) return false;
 	state.updatedAt = now.toISOString();
-	await bucket.put(key, JSON.stringify(body()), {
+	const res = await bucket.put(key, JSON.stringify(body()), {
 		httpMetadata: { contentType: "application/json", cacheControl: NO_CACHE },
+		...(etag ? { onlyIf: { etagMatches: etag } } : {}),
 	});
-	return true;
+	return res !== null;
 }
 
 export function listBlocked(s: QueueState, now: number): boolean {

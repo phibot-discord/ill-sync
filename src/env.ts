@@ -6,6 +6,7 @@ export type R2Head = {
 };
 
 export type R2Body = R2Head & {
+	body?: ReadableStream | null;
 	text(): Promise<string>;
 	arrayBuffer(): Promise<ArrayBuffer>;
 };
@@ -13,6 +14,7 @@ export type R2Body = R2Head & {
 export type R2PutOptions = {
 	httpMetadata?: { contentType?: string; cacheControl?: string };
 	customMetadata?: Record<string, string>;
+	onlyIf?: { etagMatches?: string; etagDoesNotMatch?: string };
 };
 
 export type R2Bucket = {
@@ -73,6 +75,7 @@ export type Env = {
 	GITHUB_TOKEN?: string;
 	SYNC_SECRET?: string;
 	PROXY_SECRET?: string;
+	KV_PROXY_SECRET?: string;
 	UNPACK_URL?: string;
 	UNPACK_SECRET?: string;
 };
